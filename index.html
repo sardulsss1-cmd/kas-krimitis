@@ -1,0 +1,185 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAS KRIMITIS</title>
+<style>
+body{margin:0;padding:20px;background:#101827;color:white;font-family:Arial,sans-serif}
+.container{max-width:600px;margin:auto}
+.card{background:#1e293b;padding:18px;border-radius:14px;margin:15px 0}
+input,select,button{box-sizing:border-box;width:100%;padding:13px;margin:7px 0;border:0;border-radius:8px}
+button{background:#e5e7eb;font-weight:bold}
+.amount{font-size:30px;font-weight:bold}
+.muted{color:#aab4c4;font-size:13px}
+.hidden{display:none}
+.item{padding:12px 0;border-bottom:1px solid #39465e}
+.green{color:#86efac}.red{color:#fca5a5}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>KAS KRIMITIS</h1>
+<p class="muted">Sistem Keuangan Kelompok KRIMITIS</p>
+
+<div id="login" class="card">
+<h3>Masuk Anggota</h3>
+<input id="email" type="email" placeholder="Email">
+<input id="password" type="password" placeholder="Kata sandi">
+<button id="loginBtn">MASUK</button>
+<p id="loginMsg"></p>
+</div>
+
+<div id="app" class="hidden">
+<p id="nama"></p>
+<button id="logoutBtn">KELUAR</button>
+
+<div class="card">
+<p class="muted">SALDO KAS</p>
+<div class="amount" id="saldo">Rp0</div>
+<p id="rincian"></p>
+</div>
+
+<div id="formTransaksi" class="card hidden">
+<h3>Catat Transaksi</h3>
+<select id="jenis">
+<option value="masuk">Uang Masuk</option>
+<option value="keluar">Uang Keluar</option>
+</select>
+<input id="jumlah" type="number" placeholder="Jumlah uang">
+<input id="keterangan" placeholder="Keterangan transaksi">
+<button id="simpanBtn">SIMPAN TRANSAKSI</button>
+<p id="status"></p>
+</div>
+
+<div class="card">
+<h3>Riwayat Transaksi</h3>
+<div id="riwayat">Memuat...</div>
+</div>
+</div>
+</div>
+
+<script type="module">
+import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const db=createClient(
+'https://avnhqdysaekpcmqwkegr.supabase.co',
+'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF2bnBxZHlzYWVrcGNtcXdrZWdyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNTk1MDMsImV4cCI6MjExMjgzNTUwM30.IVEF11Dhb52cotq1EYiRwybCGsFAf4IIMYMUEH9SM_c'
+);
+
+const el=id=>document.getElementById(id);
+let profil=null;
+
+el('loginBtn').onclick=async()=>{
+el('loginMsg').textContent='Sedang masuk...';
+const {error}=await db.auth.signInWithPassword({
+email:el('email').value.trim(),
+password:el('password').value
+});
+if(error){el('loginMsg').textContent=error.message;return;}
+await muatAplikasi();
+};
+
+el('logoutBtn').onclick=async()=>{
+await db.auth.signOut();
+location.reload();
+};
+
+async function muatAplikasi(){
+const {data:{user}}=await db.auth.getUser();
+if(!user)return;
+
+const {data,error}=await db.from('profiles')
+.select('full_name,role').eq('id',user.id).single();
+
+if(error){
+el('loginMsg').textContent='Profil belum ditemukan. Hubungi admin.';
+return;
+}
+
+profil=data;
+el('login').classList.add('hidden');
+el('app').classList.remove('hidden');
+el('nama').textContent=data.full_name+' - '+data.role;
+
+if(['admin','bendahara'].includes(data.role)){
+el('formTransaksi').classList.remove('hidden');
+}
+await perbaruiData();
+}
+
+async function perbaruiData(){
+const {data,error}=await db.from('transactions')
+.select('*').order('created_at',{ascending:false});
+
+if(error){
+el('riwayat').textContent='Gagal memuat: '+error.message;
+return;
+}
+
+let masuk=0,keluar=0;
+el('riwayat').innerHTML='';
+
+(data||[]).forEach(t=>{
+const uangMasuk=t.type==='masuk';
+if(uangMasuk)masuk+=Number(t.amount);
+else keluar+=Number(t.amount);
+
+const item=document.createElement('div');
+item.className='item';
+const judul=document.createElement('strong');
+judul.textContent=t.description||'Transaksi';
+const nilai=document.createElement('p');
+nilai.className=uangMasuk?'green':'red';
+nilai.textContent=(uangMasuk?'+':'-')+
+'Rp'+Number(t.amount).toLocaleString('id-ID');
+item.append(judul,nilai);
+el('riwayat').appendChild(item);
+});
+
+el('saldo').textContent='Rp'+(masuk-keluar).toLocaleString('id-ID');
+el('rincian').textContent='Masuk: Rp'+masuk.toLocaleString('id-ID')+
+' | Keluar: Rp'+keluar.toLocaleString('id-ID');
+
+if(!data||data.length===0){
+el('riwayat').textContent='Belum ada transaksi.';
+}
+}
+
+el('simpanBtn').onclick=async()=>{
+const amount=Number(el('jumlah').value);
+const description=el('keterangan').value.trim();
+
+if(!amount||amount<1||!description){
+el('status').textContent='Isi jumlah dan keterangan terlebih dahulu.';
+return;
+}
+
+const {data:{user}}=await db.auth.getUser();
+el('status').textContent='Menyimpan transaksi...';
+
+const {error}=await db.from('transactions').insert({
+type:el('jenis').value,
+amount:amount,
+description:description,
+created_by:user.id
+});
+
+if(error){
+el('status').textContent='Gagal: '+error.message;
+return;
+}
+
+el('status').textContent='Transaksi berhasil disimpan.';
+el('jumlah').value='';
+el('keterangan').value='';
+await perbaruiData();
+};
+
+const {data:{session}}=await db.auth.getSession();
+if(session)await muatAplikasi();
+</script>
+</body>
+  </html>
+  
