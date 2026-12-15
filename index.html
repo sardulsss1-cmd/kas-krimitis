@@ -43,12 +43,22 @@ button{background:#e5e7eb;font-weight:bold}
 
 <div id="formTransaksi" class="card hidden">
 <h3>Catat Transaksi</h3>
+
+<label>Jenis transaksi</label>
 <select id="jenis">
 <option value="masuk">Uang Masuk</option>
 <option value="keluar">Uang Keluar</option>
 </select>
-<input id="jumlah" type="number" placeholder="Jumlah uang">
+
+<label>Jumlah uang</label>
+<input id="jumlah" type="number" min="1" placeholder="Jumlah uang">
+
+<label>Tanggal transaksi</label>
+<input id="tanggal" type="date">
+
+<label>Keterangan transaksi</label>
 <input id="keterangan" placeholder="Keterangan transaksi">
+
 <button id="simpanBtn">SIMPAN TRANSAKSI</button>
 <p id="status"></p>
 </div>
@@ -65,11 +75,37 @@ import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2
 
 const db=createClient(
 'https://avnhqdysaekpcmqwkegr.supabase.co',
-'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF2bmhxZHlzYWVrcGNtcXdrZWdyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNTk1MDMsImV4cCI6MjExMjgzNTUwM30.IVEF11Dhb52cotq1EYiRwybCGsFAf4IIMYMUEH9SM_c'
+'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdWIiLCJyZWYiOiJhdm5ocWR5c2Fla3BjbXFx d2tlZ3IiLCJyb2xlIjoiYW5vbiIsImlhdCI6MTc5NzI1OTUwMywiZXhwIjoyMTEyODM1NTAzfQ.IVEF11Dhb52cotq1EYiRwybCGsFAf4IIMYMUEH9SM_c'
 );
 
 const el=id=>document.getElementById(id);
 let profil=null;
+
+function tanggalHariIni(){
+const sekarang=new Date();
+const lokal=new Date(sekarang.getTime()-sekarang.getTimezoneOffset()*60000);
+return lokal.toISOString().slice(0,10);
+}
+
+function formatTanggal(tanggal){
+if(!tanggal)return '-';
+const [tahun,bulan,hari]=tanggal.split('-');
+return new Date(Number(tahun),Number(bulan)-1,Number(hari))
+.toLocaleDateString('id-ID',{
+day:'numeric',month:'long',year:'numeric'
+});
+}
+
+function formatWaktu(waktu){
+if(!waktu)return '-';
+return new Date(waktu).toLocaleString('id-ID',{
+timeZone:'Asia/Jakarta',
+day:'numeric',month:'short',year:'numeric',
+hour:'2-digit',minute:'2-digit'
+})+' WIB';
+}
+
+el('tanggal').value=tanggalHariIni();
 
 el('loginBtn').onclick=async()=>{
 el('loginMsg').textContent='Sedang masuk...';
@@ -77,7 +113,10 @@ const {error}=await db.auth.signInWithPassword({
 email:el('email').value.trim(),
 password:el('password').value
 });
-if(error){el('loginMsg').textContent=error.message;return;}
+if(error){
+el('loginMsg').textContent=error.message;
+return;
+}
 await muatAplikasi();
 };
 
@@ -91,7 +130,8 @@ const {data:{user}}=await db.auth.getUser();
 if(!user)return;
 
 const {data,error}=await db.from('profiles')
-.select('full_name,role').eq('id',user.id).single();
+.select('full_name,role')
+.eq('id',user.id).single();
 
 if(error){
 el('loginMsg').textContent='Profil belum ditemukan. Hubungi admin.';
@@ -106,12 +146,15 @@ el('nama').textContent=data.full_name+' - '+data.role;
 if(['admin','bendahara'].includes(data.role)){
 el('formTransaksi').classList.remove('hidden');
 }
+
 await perbaruiData();
 }
 
 async function perbaruiData(){
 const {data,error}=await db.from('transactions')
-.select('*').order('created_at',{ascending:false});
+.select('*')
+.order('transaction_date',{ascending:false})
+.order('created_at',{ascending:false});
 
 if(error){
 el('riwayat').textContent='Gagal memuat: '+error.message;
@@ -123,18 +166,32 @@ el('riwayat').innerHTML='';
 
 (data||[]).forEach(t=>{
 const uangMasuk=t.type==='masuk';
+
 if(uangMasuk)masuk+=Number(t.amount);
 else keluar+=Number(t.amount);
 
 const item=document.createElement('div');
 item.className='item';
+
 const judul=document.createElement('strong');
 judul.textContent=t.description||'Transaksi';
+
+const tanggal=document.createElement('p');
+tanggal.className='muted';
+tanggal.textContent='Tanggal transaksi: '+formatTanggal(
+t.transaction_date || t.created_at?.slice(0,10)
+);
+
+const waktu=document.createElement('p');
+waktu.className='muted';
+waktu.textContent='Waktu pencatatan: '+formatWaktu(t.created_at);
+
 const nilai=document.createElement('p');
 nilai.className=uangMasuk?'green':'red';
 nilai.textContent=(uangMasuk?'+':'-')+
 'Rp'+Number(t.amount).toLocaleString('id-ID');
-item.append(judul,nilai);
+
+item.append(judul,tanggal,waktu,nilai);
 el('riwayat').appendChild(item);
 });
 
@@ -150,9 +207,10 @@ el('riwayat').textContent='Belum ada transaksi.';
 el('simpanBtn').onclick=async()=>{
 const amount=Number(el('jumlah').value);
 const description=el('keterangan').value.trim();
+const transactionDate=el('tanggal').value;
 
-if(!amount||amount<1||!description){
-el('status').textContent='Isi jumlah dan keterangan terlebih dahulu.';
+if(!amount||amount<1||!description||!transactionDate){
+el('status').textContent='Lengkapi semua data transaksi.';
 return;
 }
 
@@ -163,6 +221,7 @@ const {error}=await db.from('transactions').insert({
 type:el('jenis').value,
 amount:amount,
 description:description,
+transaction_date:transactionDate,
 created_by:user.id
 });
 
@@ -174,6 +233,8 @@ return;
 el('status').textContent='Transaksi berhasil disimpan.';
 el('jumlah').value='';
 el('keterangan').value='';
+el('tanggal').value=tanggalHariIni();
+
 await perbaruiData();
 };
 
